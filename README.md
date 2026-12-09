@@ -1,135 +1,69 @@
 # Ticketmaster+
 
-A real-time artist/event monitoring system that tracks Ticketmaster attractions for specific "artists", detects new events and status changes as they happen, and alerts via Discord Webhook
+**Event discovery, state-change detection and asynchronous notifications.**
 
-![Python](https://img.shields.io/badge/Python-3.13+-blue)
-![JavaScript](https://img.shields.io/badge/JavaScript-29.0%25-yellow)
-![Rust](https://img.shields.io/badge/Rust-15.3%25-orange)
-![HTML](https://img.shields.io/badge/HTML-13.2%25-red)
-![CSS](https://img.shields.io/badge/CSS-4.0%25-blue)
+A Python event-monitoring project that watches configured artists and attractions, compares event data across polling cycles, and reports meaningful changes through Discord.
 
----
+> Personal engineering project · Historical implementation · Not affiliated with Ticketmaster
 
-## **Overview**
+## Why I built it
 
-Ticketmaster+ continuously polls the Ticketmaster Discovery API across multiple tracked attractions. When something changes — a new event appears, ticket status shifts from `offsale` to `onsale`, prices update, or sale dates move — it sends detailed Discord webhook notifications with venue imagery (for MSG specific events - a section POV image), pricing breakdowns, and direct links.
+I wanted to catch newly announced New York Knicks watch parties at Madison Square Garden during the playoffs without repeatedly checking event listings. That turned into a broader engineering problem: monitor multiple attractions, distinguish genuinely new information from unchanged data, and deliver useful alerts even when a notification request fails.
 
-The system is designed to run 24/7. State persists across restarts, failed notifications retry automatically from a durable queue, and API keys rotate with per-key cooldowns to stay within rate limits.
+## Engineering highlights
 
----
-
-## Why I Built This
-
-The New York Knicks are in the Eastern Conference Finals, again. They'll make the Finals this year - I can feel it. I suffered with the Knicks my entire life, and really want the best seats in the house for their watch parties at MSG when the Knicks are on the road.
-
-Game 1 of the Eastern Conference Finals is going overtime as I'm writing this.........
-
----
-
-## Tech Stack
-
-
-| Layer         | Technology                                                           |
-| ------------- | -------------------------------------------------------------------- |
-| Runtime       | Python 3.13, `asyncio`                                               |
-| HTTP          | `curl_cffi`                                                          |
-| API           | Ticketmaster Discovery API v2 (REST)                                 |
-| Notifications | Discord webhooks with rate-limit tracking and persistent retry queue |
-| Deployment    | Docker, healthcheck, volume-backed state                             |
-
-
----
+| Component | Implementation |
+| --- | --- |
+| Discovery | Polling and event lookup through the Ticketmaster Discovery API |
+| Event modeling | Structured attraction, venue and event representations |
+| Change detection | New events, ticket-status changes, price changes and sale-date changes |
+| Orchestration | Asyncio-based monitoring, heartbeat and shutdown coordination |
+| Persistence | Local JSON snapshots for restart-aware monitoring |
+| Notification delivery | Discord embeds and a disk-backed retry queue |
+| Deployment | Python 3.13 container and volume-backed state |
 
 ## Architecture
 
-```
-main.py
-└── MonitorOrchestrator
-    ├── EventMonitor (per attraction)   ← polls Discovery API on configurable interval
-    ├── StatusMonitor                   ← re-checks all tracked events for changes
-    ├── DiscordNotifier
-    │   └── WebhookQueue               ← durable on-disk queue for failed deliveries
-    ├── APIKeyRotator                   ← round-robin key pool with per-key cooldowns
-    ├── TicketmasterClient              ← TLS-impersonating HTTP client
-    └── StateManager                    ← JSON persistence with atomic writes
-```
-
----
-
-## Deployment
-
-### Prerequisites
-
-- Python 3.13+
-- A Ticketmaster Discovery API key ([developer.ticketmaster.com](https://developer.ticketmaster.com/))
-- A Discord webhook URL
-
-### Local
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-# Create config.json — add your API key(s), webhook URL, and attractions
-python main.py
+```mermaid
+flowchart TD
+    A[Configured attractions] --> B[Monitor orchestrator]
+    B --> C[Event monitor]
+    B --> D[Status monitor]
+    C --> E[Discovery API client]
+    D --> E
+    C --> F[Change detection]
+    D --> F
+    F <--> G[Persisted event state]
+    F --> H[Discord notifier]
+    H <--> I[Retry queue]
 ```
 
-### Docker
+The diagram focuses on the event-monitoring subsystem rather than the repository's historical browser and transport experiments.
 
-```bash
-docker build -t ticketmaster-plus .
-docker run -d \
-  --name tm-plus \
-  --restart unless-stopped \
-  -v $(pwd)/config.json:/app/config.json:ro \
-  -v $(pwd)/state:/app/state \
-  ticketmaster-plus
-```
+## Repository guide
 
----
+| Path | Responsibility |
+| --- | --- |
+| [main.py](main.py) | Configuration and async application entry point |
+| [api/](api/) | API client and endpoint definitions |
+| [models/](models/) | Attraction, event and venue models |
+| [monitors/](monitors/) | Discovery, status checks and lifecycle orchestration |
+| [notifications/](notifications/) | Formatting, sending and queuing notifications |
+| [utils/state.py](utils/state.py) | Persistent monitor state |
+| [Dockerfile](Dockerfile) | Container packaging |
 
-## Configuration
+See [engineering notes](docs/engineering-notes.md) for state transitions, reliability trade-offs and a future validation plan.
 
-```jsonc
-{
-  "monitor": {
-    "polling_interval": 123.0,       // seconds between Discovery API polls
-    "status_check_interval": 230.0,  // seconds between status re-checks
-    "heartbeat_interval": 8800       // seconds between heartbeat webhooks
-  },
-  "attractions": [
-    {
-      "name": "NY Knicks",
-      "attraction_id": "K8vZ917_-V7",
-      "enabled": true
-    }
-  ],
-  "api": {
-    "keys": ["your-discovery-api-key"],
-    "key_cooldown": 5.5,             // per-key cooldown in seconds
-    "max_retries": 5
-  },
-  "discord": {
-    "webhook_url": "https://discord.com/api/webhooks/...",
-    "error_webhook_url": "https://discord.com/api/webhooks/...",
-    "max_retries": 19
-  },
-  "notifications": {
-    "new_event": true,
-    "status_change": true,
-    "price_change": true,
-    "sale_date_change": true,
-    "event_removed": true
-  },
-  "logging": {
-    "level": "INFO",
-    "file_logging": true,
-    "console_colors": true
-  }
-}
-```
+## Development and status
 
----
+The original runtime targets Python 3.13 and uses asyncio, aiohttp and curl_cffi. The repository includes historical configuration and packaging files. It is not a currently verified production service.
 
-## Google Chrome Extensions
+The legitimate data interface for a future supported deployment is the [Ticketmaster Discovery API](https://developer.ticketmaster.com/products-and-docs/apis/discovery-api/v2/), used within its documented permissions and rate limits. Do not use multiple credentials to circumvent quotas or use the historical browser, cookie or challenge-related experiments to bypass access controls. Complete purchases through the official ticketing interface.
 
-Google Chrome extension to harvest tmpt cookies (tmpt cookie issued via Ticketmaster after ReCaptcha v3 Enterprise challenge is solved on browser with high trust score). There are 5 extensions, that all do the same exact thing. The only differences between them is the UI. I used Claude Design, v0 by Vercel, Replit, and Lovable. It was nice seeing all of their takes on the UI.
+The repository still contains those experiments and compiled artifacts; this documentation update does not remove or validate them. Do not execute unreviewed binaries or expose credentials. No current live integration, delivery guarantee, automated coverage or throughput claim is made.
+
+## Author
+
+[Habib](https://github.com/hxbib) · [GitHub portfolio](https://github.com/hxbib)
+
+Ticketmaster+ is an independent project and is not endorsed by Ticketmaster or Madison Square Garden.
